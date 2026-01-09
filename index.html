@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 倉儲空間模擬器 - 自由擺設版</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #f0f0f0; font-family: 'Helvetica Neue', Arial, sans-serif; user-select: none; }
+        
+        /* UI 面板共用樣式 */
+        .panel {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.95);
+            padding: 15px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            backdrop-filter: blur(5px);
+            transition: all 0.3s ease;
+        }
+
+        /* 左上：說明與模式 */
+        #main-panel {
+            top: 20px;
+            left: 20px;
+            width: 260px;
+            max-height: 80vh;
+            overflow-y: auto;
+        }
+
+        /* 右上：物件操作 (選取後出現) */
+        #object-panel {
+            top: 20px;
+            right: 20px;
+            width: 200px;
+            display: none; /* 預設隱藏 */
+            border-left: 5px solid #3498db;
+        }
+
+        h1 { margin: 0 0 10px 0; font-size: 18px; color: #2c3e50; display: flex; align-items: center; gap: 8px;}
+        h3 { margin: 15px 0 8px 0; font-size: 13px; color: #7f8c8d; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #eee; padding-bottom: 4px;}
+        p { margin: 5px 0; font-size: 13px; color: #555; line-height: 1.5; }
+        
+        /* 按鈕樣式 */
+        button {
+            width: 100%;
+            padding: 10px;
+            margin-top: 8px;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 13px;
+            cursor: pointer;
+            transition: transform 0.1s, background 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+        }
+        button:active { transform: scale(0.97); }
+        
+        .btn-mode { background: #ecf0f1; color: #7f8c8d; }
+        .btn-mode.active { background: #2c3e50; color: white; }
+        
+        .btn-action { background: #3498db; color: white; }
+        .btn-action:hover { background: #2980b9; }
+
+        .btn-delete { background: #e74c3c; color: white; }
+        .btn-delete:hover { background: #c0392b; }
+
+        .btn-add { background: #27ae60; color: white; margin-top: 15px;}
+        .btn-add:hover { background: #219150; }
+
+        .btn-screenshot { background: #f39c12; color: white; margin-top: 20px; }
+        .btn-screenshot:hover { background: #d35400; }
+
+        /* 滑桿區 */
+        .slider-group { margin-bottom: 10px; }
+        .slider-header { display: flex; justify-content: space-between; font-size: 12px; color: #666; margin-bottom: 4px; }
+        input[type="range"] { width: 100%; cursor: pointer; accent-color: #3498db; }
+
+        /* 提示標籤 */
+        .shortcut-hint {
+            font-size: 11px;
+            color: #999;
+            margin-top: 10px;
+            text-align: center;
+            background: #f8f9fa;
+            padding: 5px;
+            border-radius: 4px;
+        }
+
+        #loading {
+            position: absolute; top: 50%; left: 50%; 
+            transform: translate(-50%, -50%);
+            font-size: 24px; color: #888; font-weight: bold;
+        }
+        
+        /* 視覺優化選取框 */
+        .selected-outline {
+            border: 2px solid #3498db;
+        }
+
+    </style>
+    <!-- Load Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <!-- 左側主面板 -->
+    <div id="main-panel" class="panel">
+        <h1>🏗️ 自由佈置模式</h1>
+        
+        <div style="display: flex; gap: 5px; margin-bottom: 15px;">
+            <button id="btn-before" class="btn-mode active" onclick="setMode('before')">原始雜亂</button>
+            <button id="btn-after" class="btn-mode" onclick="setMode('after')">北歐改造</button>
+        </div>
+
+        <h3>📦 物件管理</h3>
+        <button class="btn-add" onclick="spawnShelf()">+ 新增層架 (Shelf)</button>
+        <button class="btn-add" style="background-color:#8e44ad;" onclick="spawnDesk()">+ 新增辦公桌 (Desk)</button>
+
+        <h3>📐 房間尺寸</h3>
+        <div class="slider-group">
+            <div class="slider-header"><span>寬度</span> <span id="val-w">500</span></div>
+            <input type="range" id="room-width" min="300" max="1200" value="600" step="50" oninput="resizeRoom()">
+        </div>
+        <div class="slider-group">
+            <div class="slider-header"><span>深度</span> <span id="val-d">500</span></div>
+            <input type="range" id="room-depth" min="300" max="1200" value="600" step="50" oninput="resizeRoom()">
+        </div>
+
+        <button class="btn-screenshot" onclick="takeScreenshot()">📷 拍照存檔 (給同事看)</button>
+
+        <div class="shortcut-hint">
+            💡 <b>操作密技：</b><br>
+            • <b>點擊物件</b>：選取並拖曳移動<br>
+            • <b>左鍵拖曳背景</b>：旋轉視角<br>
+            • <b>右鍵拖曳</b>：平移畫面
+        </div>
+    </div>
+
+    <!-- 右側選取操作面板 -->
+    <div id="object-panel" class="panel">
+        <h1 style="font-size: 16px;">已選取物件</h1>
+        <p id="selected-name" style="color: #3498db; font-weight: bold; margin-bottom: 10px;">層架 A</p>
+        
+        <h3>旋轉 (Rotation)</h3>
+        <button class="btn-action" onclick="rotateSelected(90)">🔄 旋轉 90°</button>
+        <div class="slider-group" style="margin-top:10px;">
+            <input type="range" id="rotate-slider" min="0" max="360" step="15" oninput="rotateSelectedManual(this.value)">
+        </div>
+
+        <h3>動作</h3>
+        <button class="btn-delete" onclick="deleteSelected()">🗑️ 刪除物件</button>
+        <button class="btn-mode" onclick="deselectObject()">取消選取</button>
+    </div>
+
+    <div id="loading">載入 3D 引擎中...</div>
+
+    <script>
+        // Core Variables
+        let scene, camera, renderer, raycaster;
+        let mouse = new THREE.Vector2();
+        let draggableObjects = []; // Stores the top-level Groups (Shelves, Desks)
+        let selectedObject = null;
+        let isDraggingObject = false;
+        let dragOffset = new THREE.Vector3();
+        let groundPlane; // Invisible plane for raycasting drag
+        
+        // Camera Control Variables
+        let isCamRotating = false;
+        let isCamPanning = false;
+        let camAngle = Math.PI / 4;
+        let camHeight = 600;
+        let camRadius = 900;
+        let camCenter = new THREE.Vector3(0, 0, 0);
+        let prevMousePos = { x: 0, y: 0 };
+
+        // Configuration
+        let currentMode = 'before';
+        const COLORS = {
+            metal: 0xbdc3c7,
+            floor: 0xf5f6fa,
+            grid: 0xdcdde1,
+            wall: 0xffffff,
+            highlight: 0xe74c3c, // Selection emissive
+            boxBlue: 0x3498db,
+            boxWhite: 0xfdfdfd,
+            boxCardboard: 0xd35400,
+            desk: 0x5d4037
+        };
+
+        window.onload = init;
+
+        function init() {
+            document.getElementById('loading').style.display = 'none';
+
+            // 1. Scene Setup
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xe0e0e0);
+            scene.fog = new THREE.Fog(0xe0e0e0, 1000, 3000);
+
+            // 2. Camera
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 5000);
+            updateCamera();
+
+            // 3. Renderer
+            // NOTE: preserveDrawingBuffer is required for screenshot to work reliably after render
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.body.appendChild(renderer.domElement);
+
+            // 4. Raycaster
+            raycaster = new THREE.Raycaster();
+
+            // 5. Lights
+            setupLights();
+
+            // 6. Environment (Room)
+            createRoom(600, 600);
+
+            // 7. Initial Objects
+            // Spawn 2 shelves and 1 desk to start
+            spawnShelf(-150, -200);
+            spawnShelf(0, -200);
+            spawnShelf(150, -200);
+            spawnDesk(100, 100);
+
+            // 8. Event Listeners
+            window.addEventListener('resize', onResize);
+            
+            // Mouse / Touch Events for Interaction
+            const canvas = renderer.domElement;
+            canvas.addEventListener('mousedown', onMouseDown);
+            canvas.addEventListener('mousemove', onMouseMove);
+            canvas.addEventListener('mouseup', onMouseUp);
+            canvas.addEventListener('wheel', onWheel);
+            
+            // Disable context menu
+            canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+            animate();
+        }
+
+        // --- Core Interaction Logic (The "Magic") ---
+
+        function onMouseDown(e) {
+            e.preventDefault();
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+            if (e.button === 0) { // Left Click
+                // 1. Check if clicking an object
+                raycaster.setFromCamera(mouse, camera);
+                // We intersect recursively with all draggable groups
+                // Note: draggableObjects are Groups. Raycaster hits Mesh children.
+                const intersects = raycaster.intersectObjects(draggableObjects, true);
+
+                if (intersects.length > 0) {
+                    // Find the top-level parent group that is in draggableObjects
+                    let target = intersects[0].object;
+                    while(target.parent && !draggableObjects.includes(target)) {
+                        target = target.parent;
+                    }
+                    
+                    if (draggableObjects.includes(target)) {
+                        selectObject(target);
+                        isDraggingObject = true;
+                        
+                        // Calculate offset so it doesn't snap to center
+                        const planeIntersect = raycaster.intersectObject(groundPlane);
+                        if (planeIntersect.length > 0) {
+                            dragOffset.copy(planeIntersect[0].point).sub(target.position);
+                        }
+                        
+                        // Disable controls while dragging object
+                        return; 
+                    }
+                }
+                
+                // If no object hit, rotate camera
+                isCamRotating = true;
+                deselectObject();
+            } else if (e.button === 2) { // Right Click
+                isCamPanning = true;
+            }
+            
+            prevMousePos = { x: e.clientX, y: e.clientY };
+        }
+
+        function onMouseMove(e) {
+            e.preventDefault();
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+            if (isDraggingObject && selectedObject) {
+                // Drag Logic
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObject(groundPlane);
+                
+                if (intersects.length > 0) {
+                    const point = intersects[0].point;
+                    // Update position (constrained to X-Z plane)
+                    selectedObject.position.x = point.x - dragOffset.x;
+                    selectedObject.position.z = point.z - dragOffset.z;
+                }
+            } else if (isCamRotating) {
+                // Camera Rotate
+                const deltaX = e.clientX - prevMousePos.x;
+                const deltaY = e.clientY - prevMousePos.y;
+                camAngle -= deltaX * 0.005;
+                camHeight += deltaY * 2;
+                camHeight = Math.max(100, Math.min(1500, camHeight));
+                updateCamera();
+            } else if (isCamPanning) {
+                // Camera Pan
+                const deltaX = e.clientX - prevMousePos.x;
+                const deltaY = e.clientY - prevMousePos.y;
+                
+                // Calculate forward/right vectors of camera
+                const forward = new THREE.Vector3(Math.sin(camAngle), 0, Math.cos(camAngle));
+                const right = new THREE.Vector3(Math.sin(camAngle + Math.PI/2), 0, Math.cos(camAngle + Math.PI/2));
+                
+                camCenter.addScaledVector(right, -deltaX * 1);
+                camCenter.addScaledVector(forward, deltaY * 1); // Approximate pan
+                updateCamera();
+            }
+
+            prevMousePos = { x: e.clientX, y: e.clientY };
+        }
+
+        function onMouseUp(e) {
+            isDraggingObject = false;
+            isCamRotating = false;
+            isCamPanning = false;
+        }
+
+        function onWheel(e) {
+            camRadius += e.deltaY * 0.5;
+            camRadius = Math.max(200, Math.min(2000, camRadius));
+            updateCamera();
+        }
+
+        // --- Object Management ---
+
+        function selectObject(obj) {
+            if (selectedObject && selectedObject !== obj) {
+                // Deselect previous
+                highlightObject(selectedObject, false);
+            }
+            selectedObject = obj;
+            highlightObject(selectedObject, true);
+
+            // Update UI
+            const panel = document.getElementById('object-panel');
+            panel.style.display = 'block';
+            document.getElementById('selected-name').innerText = obj.userData.name || "未命名物件";
+            
+            // Sync slider
+            const degrees = Math.round(obj.rotation.y * (180/Math.PI));
+            document.getElementById('rotate-slider').value = (degrees + 360) % 360;
+        }
+
+        function deselectObject() {
+            if (selectedObject) {
+                highlightObject(selectedObject, false);
+                selectedObject = null;
+            }
+            document.getElementById('object-panel').style.display = 'none';
+        }
+
+        function highlightObject(obj, isHighlighted) {
+            // Helper box
+            if (isHighlighted) {
+                if (!obj.userData.helper) {
+                    const box = new THREE.BoxHelper(obj, 0xffff00);
+                    scene.add(box);
+                    obj.userData.helper = box;
+                }
+            } else {
+                if (obj.userData.helper) {
+                    scene.remove(obj.userData.helper);
+                    obj.userData.helper = null;
+                }
+            }
+        }
+
+        function rotateSelected(deg) {
+            if (!selectedObject) return;
+            selectedObject.rotation.y += deg * (Math.PI / 180);
+            updateHelper();
+            // Update slider
+            const degrees = Math.round(selectedObject.rotation.y * (180/Math.PI));
+            document.getElementById('rotate-slider').value = (degrees + 360) % 360;
+        }
+
+        function rotateSelectedManual(val) {
+             if (!selectedObject) return;
+             selectedObject.rotation.y = val * (Math.PI / 180);
+             updateHelper();
+        }
+
+        function updateHelper() {
+            if (selectedObject && selectedObject.userData.helper) {
+                selectedObject.userData.helper.update();
+            }
+        }
+
+        function deleteSelected() {
+            if (!selectedObject) return;
+            scene.remove(selectedObject);
+            if (selectedObject.userData.helper) scene.remove(selectedObject.userData.helper);
+            
+            draggableObjects = draggableObjects.filter(o => o !== selectedObject);
+            deselectObject();
+        }
+
+        // --- Generators ---
+
+        function spawnShelf(x = 0, z = 0) {
+            const group = new THREE.Group();
+            group.userData.name = "鐵力士架";
+
+            const width = 120;
+            const height = 220;
+            const depth = 45;
+
+            // Frame Material
+            const metalMat = new THREE.MeshStandardMaterial({ color: COLORS.metal, roughness: 0.4, metalness: 0.6 });
+            
+            // Posts
+            const postGeo = new THREE.CylinderGeometry(2, 2, height, 8);
+            [
+                {dx: -width/2, dz: -depth/2}, {dx: width/2, dz: -depth/2},
+                {dx: -width/2, dz: depth/2}, {dx: width/2, dz: depth/2}
+            ].forEach(pos => {
+                const post = new THREE.Mesh(postGeo, metalMat);
+                post.position.set(pos.dx, height/2, pos.dz);
+                post.castShadow = true;
+                group.add(post);
+            });
+
+            // Shelves & Items
+            const levels = 5;
+            const plateGeo = new THREE.BoxGeometry(width, 2, depth);
+            
+            for(let i=0; i<=levels; i++) {
+                const y = (height/levels)*i + 10;
+                const plate = new THREE.Mesh(plateGeo, metalMat);
+                plate.position.y = y;
+                plate.castShadow = true;
+                plate.receiveShadow = true;
+                group.add(plate);
+
+                // Add Items
+                if (i < levels) {
+                    fillShelfContent(group, y, width, depth, i);
+                }
+            }
+
+            group.position.set(x, 0, z);
+            
+            scene.add(group);
+            draggableObjects.push(group);
+            
+            // Auto select new object
+            selectObject(group);
+        }
+
+        function fillShelfContent(group, y, w, d, level) {
+            // Content logic based on 'mode'
+            const boxH = 28;
+            const startY = y + boxH/2 + 1;
+
+            if (currentMode === 'before') {
+                // Messy
+                let count = Math.floor(Math.random() * 3) + 1;
+                for(let k=0; k<count; k++) {
+                    let bw = 20 + Math.random()*25;
+                    let color = Math.random()>0.4 ? COLORS.boxBlue : COLORS.boxCardboard;
+                    const b = new THREE.Mesh(
+                        new THREE.BoxGeometry(bw, boxH-5, d-5), 
+                        new THREE.MeshStandardMaterial({color:color})
+                    );
+                    b.position.set((Math.random()-0.5)*(w-bw-10), startY, (Math.random()-0.5)*5);
+                    b.rotation.y = (Math.random()-0.5)*0.2;
+                    group.add(b);
+                }
+            } else {
+                // Clean / Lab Style
+                if (level < 2) {
+                    // White Boxes (Base)
+                    const b = new THREE.Mesh(
+                        new THREE.BoxGeometry(w-4, 35, d-4), 
+                        new THREE.MeshStandardMaterial({color: COLORS.boxWhite})
+                    );
+                    b.position.set(0, y+17.5+1, 0);
+                    // Edge line
+                    const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(w-4, 35, d-4));
+                    b.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({color:0xdddddd})));
+                    group.add(b);
+                } else if (level < 4) {
+                    // Blue Boxes (Aligned)
+                    let cols = 4;
+                    let bw = (w-10)/cols;
+                    for(let k=0; k<cols; k++) {
+                         const b = new THREE.Mesh(
+                            new THREE.BoxGeometry(bw-2, 25, d-8), 
+                            new THREE.MeshStandardMaterial({color: COLORS.boxBlue})
+                         );
+                         b.position.set(-w/2 + 5 + k*bw + bw/2, y+12.5+1, 0);
+                         group.add(b);
+                    }
+                }
+            }
+        }
+
+        function spawnDesk(x = 0, z = 0) {
+            const group = new THREE.Group();
+            group.userData.name = "辦公桌";
+
+            const w = 140, depth = 70, h = 75;
+            
+            // Top
+            const top = new THREE.Mesh(
+                new THREE.BoxGeometry(w, 4, depth), 
+                new THREE.MeshStandardMaterial({color: 0xffffff})
+            );
+            top.position.y = h;
+            top.castShadow = true;
+            group.add(top);
+
+            // Legs
+            const legMat = new THREE.MeshStandardMaterial({color:0x444444});
+            const legGeo = new THREE.BoxGeometry(5, h, 5);
+            [
+                {x: -w/2+10, z:-depth/2+10}, {x: w/2-10, z:-depth/2+10},
+                {x: -w/2+10, z:depth/2-10}, {x: w/2-10, z:depth/2-10}
+            ].forEach(p => {
+                const l = new THREE.Mesh(legGeo, legMat);
+                l.position.set(p.x, h/2, p.z);
+                l.castShadow = true;
+                group.add(l);
+            });
+
+            // Monitor
+            const mon = new THREE.Mesh(new THREE.BoxGeometry(45, 30, 2), new THREE.MeshStandardMaterial({color: 0x222222}));
+            mon.position.set(0, h+15, -20);
+            group.add(mon);
+
+            // Chair
+            const chair = new THREE.Mesh(new THREE.BoxGeometry(40, 45, 40), new THREE.MeshStandardMaterial({color: 0x555555}));
+            chair.position.set(0, 22.5, 50);
+            group.add(chair);
+
+            group.position.set(x, 0, z);
+            scene.add(group);
+            draggableObjects.push(group);
+            selectObject(group);
+        }
+
+        // --- Environment & Utils ---
+
+        function setupLights() {
+            const amb = new THREE.AmbientLight(0xffffff, 0.5);
+            scene.add(amb);
+
+            const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+            dir.position.set(500, 1000, 500);
+            dir.castShadow = true;
+            dir.shadow.mapSize.width = 2048;
+            dir.shadow.mapSize.height = 2048;
+            dir.shadow.camera.left = -1000;
+            dir.shadow.camera.right = 1000;
+            dir.shadow.camera.top = 1000;
+            dir.shadow.camera.bottom = -1000;
+            scene.add(dir);
+        }
+
+        function createRoom(w, d) {
+            // Remove old room parts if any (simple implementation: clear scene logic handles objects, room walls are separate?)
+            // For simplicity, we just rebuild the floor/grid/walls
+            // But first, let's create the infinite ground plane for raycasting
+            
+            if (!groundPlane) {
+                const planeGeo = new THREE.PlaneGeometry(5000, 5000);
+                groundPlane = new THREE.Mesh(planeGeo, new THREE.MeshBasicMaterial({visible: false}));
+                groundPlane.rotation.x = -Math.PI / 2;
+                scene.add(groundPlane);
+            }
+
+            // Visual Floor
+            const floorGeo = new THREE.PlaneGeometry(2000, 2000);
+            const floorMat = new THREE.MeshStandardMaterial({ color: COLORS.floor });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.y = -1; // slightly below items
+            floor.receiveShadow = true;
+            scene.add(floor); // Note: we keep adding floors on resize, ideally remove old one. 
+            // Better: Store room parts in a group.
+        }
+
+        let roomGroup;
+        function resizeRoom() {
+            const w = parseInt(document.getElementById('room-width').value);
+            const d = parseInt(document.getElementById('room-depth').value);
+            
+            document.getElementById('val-w').innerText = w;
+            document.getElementById('val-d').innerText = d;
+
+            if (roomGroup) scene.remove(roomGroup);
+            roomGroup = new THREE.Group();
+
+            // Floor Markings (The Room Area)
+            const areaGeo = new THREE.PlaneGeometry(w, d);
+            const areaMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 });
+            const area = new THREE.Mesh(areaGeo, areaMat);
+            area.rotation.x = -Math.PI / 2;
+            area.position.y = 1;
+            roomGroup.add(area);
+
+            // Grid Helper
+            const grid = new THREE.GridHelper(Math.max(w, d), Math.floor(Math.max(w,d)/50), COLORS.grid, COLORS.grid);
+            grid.position.y = 2;
+            grid.material.opacity = 0.5;
+            grid.material.transparent = true;
+            roomGroup.add(grid);
+
+            // Walls (Back and Sides indication)
+            const wallH = 10;
+            const wallMat = new THREE.MeshBasicMaterial({ color: 0x2c3e50 });
+            
+            // Back border
+            const b = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, 5), wallMat);
+            b.position.set(0, wallH/2, -d/2);
+            roomGroup.add(b);
+            
+            // Left border
+            const l = new THREE.Mesh(new THREE.BoxGeometry(5, wallH, d), wallMat);
+            l.position.set(-w/2, wallH/2, 0);
+            roomGroup.add(l);
+            
+            // Right border
+            const r = new THREE.Mesh(new THREE.BoxGeometry(5, wallH, d), wallMat);
+            r.position.set(w/2, wallH/2, 0);
+            roomGroup.add(r);
+
+            scene.add(roomGroup);
+        }
+
+        function setMode(mode) {
+            currentMode = mode;
+            document.getElementById('btn-before').className = mode === 'before' ? 'btn-mode active' : 'btn-mode';
+            document.getElementById('btn-after').className = mode === 'after' ? 'btn-mode active' : 'btn-mode';
+            
+            // Reload all existing shelves to reflect new content style
+            // We need to keep their positions though!
+            const oldObjects = [...draggableObjects];
+            // Remove from scene
+            oldObjects.forEach(obj => {
+                const pos = obj.position.clone();
+                const rot = obj.rotation.clone();
+                const type = obj.userData.name; // "鐵力士架" or "辦公桌"
+                
+                scene.remove(obj);
+                if (obj.userData.helper) scene.remove(obj.userData.helper);
+                
+                // Respawn
+                draggableObjects = draggableObjects.filter(o => o !== obj);
+                
+                if (type === "鐵力士架") {
+                    spawnShelf(pos.x, pos.z);
+                    const newObj = draggableObjects[draggableObjects.length-1];
+                    newObj.rotation.copy(rot);
+                } else if (type === "辦公桌") {
+                    spawnDesk(pos.x, pos.z);
+                    const newObj = draggableObjects[draggableObjects.length-1];
+                    newObj.rotation.copy(rot);
+                }
+            });
+            
+            // Restore selection if any (cleared by spawn)
+            deselectObject();
+        }
+
+        function takeScreenshot() {
+            // Deselect first to hide helpers
+            const wasSelected = selectedObject;
+            if(wasSelected) deselectObject();
+
+            // Render once to ensure clean buffer
+            renderer.render(scene, camera);
+
+            try {
+                const strMime = "image/png";
+                const imgData = renderer.domElement.toDataURL(strMime);
+                saveFile(imgData.replace(strMime, "image/octet-stream"), "warehouse-design.png");
+            } catch (e) {
+                console.error(e);
+                alert("截圖失敗，請手動使用系統截圖功能");
+            }
+
+            // Restore selection
+            if(wasSelected) selectObject(wasSelected);
+        }
+
+        function saveFile(strData, filename) {
+            const link = document.createElement('a');
+            if (typeof link.download === 'string') {
+                document.body.appendChild(link); //Firefox requires the link to be in the body
+                link.download = filename;
+                link.href = strData;
+                link.click();
+                document.body.removeChild(link); //remove the link when done
+            } else {
+                location.replace(uri);
+            }
+        }
+
+        function updateCamera() {
+            camera.position.x = camCenter.x + Math.sin(camAngle) * camRadius;
+            camera.position.z = camCenter.z + Math.cos(camAngle) * camRadius;
+            camera.position.y = camHeight;
+            camera.lookAt(camCenter);
+        }
+
+        function onResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            updateHelper();
+            renderer.render(scene, camera);
+        }
+
+        // Init Room on start
+        setTimeout(resizeRoom, 100); 
+
+    </script>
+</body>
+</html>
